@@ -41,7 +41,7 @@ jobs:
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: Budowanie obrazu produkcyjnego
         run: docker build -t "$IMAGE:$GITHUB_SHA" backend
-      - name: Publikacja
+      - name: Publikacja (tylko tag commita - latest dopiero po weryfikacji)
         run: docker push "$IMAGE:$GITHUB_SHA"
 
   build-frontend:
@@ -49,18 +49,16 @@ jobs:
     permissions:
       contents: read
       packages: write
-    env:
-      COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Nazwa obrazu (w nazwie obrazu tylko małe litery)
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/breach-checker-frontend" >> "$GITHUB_ENV"
       - name: Logowanie do GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-      - name: Budowanie obrazu produkcyjnego
-        run: docker build -t "$IMAGE:${GITHUB_SHA}" frontend
-      - name: Publikacja
-        run: docker push "$IMAGE:${GITHUB_SHA}"
+      - name: Budowanie obrazu produkcyjnego (etap lint z htmlhint jest bramką jakości)
+        run: docker build -t "$IMAGE:$GITHUB_SHA" frontend
+      - name: Publikacja (tylko tag commita - latest dopiero po weryfikacji)
+        run: docker push "$IMAGE:$GITHUB_SHA"
 
   build-log:
     runs-on: ubuntu-24.04
@@ -74,9 +72,9 @@ jobs:
       - name: Logowanie do GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: Budowanie obrazu produkcyjnego
-        run: docker build -t "$IMAGE:${GITHUB_SHA}" log
-      - name: Publikacja
-        run: docker push "$IMAGE:${GITHUB_SHA}"
+        run: docker build -t "$IMAGE:$GITHUB_SHA" log
+      - name: Publikacja (tylko tag commita - latest dopiero po weryfikacji)
+        run: docker push "$IMAGE:$GITHUB_SHA"
 
   verify:
     needs: [build-and-push, build-frontend, build-log]
@@ -85,7 +83,7 @@ jobs:
       contents: read
       packages: read
     env:
-      # Bez docker-compose.override.yml (konfiguracja produkcyjna) + obrazy z rejestru
+      # Bez docker-compose.override.yml (konfiguracja produkcyjna) + własne obrazy z rejestru
       COMPOSE_FILE: docker-compose.yml:docker-compose.ci.yml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -102,7 +100,7 @@ jobs:
         run: docker compose up -d --wait
       - name: Test dymny - zapytania przez frontend, jak z przeglądarki
         run: |
-          curl --fail -sS http://localhost:8080/
+          curl --fail -sS http://localhost:8080/ > /dev/null
           curl --fail -sS http://localhost:8080/api/health
           curl --fail -sS -X POST -H "Content-Type: application/json" \
             -d '{"hash":"7c4a8d09ca3762af61e59520943dc26494f8941b"}' \
@@ -121,21 +119,12 @@ jobs:
       contents: read
       packages: write
     steps:
-      - name: Nazwy obrazów (tylko małe litery)
-        run: |
-          echo "BACKEND_REPO=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/breach-checker-backend" >> "$GITHUB_ENV"
-          echo "FRONTEND_REPO=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/breach-checker-frontend" >> "$GITHUB_ENV"
-          echo "LOG_REPO=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/breach-checker-log" >> "$GITHUB_ENV"
       - name: Logowanie do GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-      - name: Nadanie tagu latest dla zweryfikowanych obrazów
+      - name: Tag latest dla obrazów, które przeszły weryfikację
         run: |
-          docker pull "${BACKEND_REPO}:${GITHUB_SHA}"
-          docker tag "${BACKEND_REPO}:${GITHUB_SHA}" "${BACKEND_REPO}:latest"
-          docker push "${BACKEND_REPO}:latest"
-          docker pull "${FRONTEND_REPO}:${GITHUB_SHA}"
-          docker tag "${FRONTEND_REPO}:${GITHUB_SHA}" "${FRONTEND_REPO}:latest"
-          docker push "${FRONTEND_REPO}:latest"
-          docker pull "${LOG_REPO}:${GITHUB_SHA}"
-          docker tag "${LOG_REPO}:${GITHUB_SHA}" "${LOG_REPO}:latest"
-          docker push "${LOG_REPO}:latest"
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          for name in breach-checker-backend breach-checker-frontend breach-checker-log; do
+            # Nowy tag w rejestrze dla istniejącego obrazu - bez pobierania warstw
+            docker buildx imagetools create -t "ghcr.io/$OWNER/$name:latest" "ghcr.io/$OWNER/$name:$GITHUB_SHA"
+          done

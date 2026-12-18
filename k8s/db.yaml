@@ -51,6 +51,21 @@ spec:
             - name: db-init
               mountPath: /data/leaked-sha1.txt
               subPath: leaked-sha1.txt
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "64Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -h localhost -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 5432
+            periodSeconds: 10
       volumes:
         - name: pgdata
           persistentVolumeClaim:

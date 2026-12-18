@@ -42,6 +42,13 @@ spec:
             tcpSocket:
               port: 5000
             periodSeconds: 10
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "64Mi"
+            limits:
+              cpu: "500m"
+              memory: "128Mi"
           # Utwardzenie - te same ustawienia co w docker-compose.yml
           securityContext:
             readOnlyRootFilesystem: true      # read_only: true
